@@ -1,0 +1,15 @@
+# Virtual environments
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Temporary files
+*.avi
+*.mp4
+.DS_Store
+
+# Model files (add trained model later)
+models/patchcore/
