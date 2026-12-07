@@ -1,42 +1,63 @@
-
 import serial
 import time
 
+
 class MachineCommunication:
-    def __init__(self, port="/dev/ttyACM0", baudrate=115200):
+    def __init__(self, port="/dev/ttyACM0", baudrate=115200, timeout=1):
         self.esp = serial.Serial(
             port=port,
             baudrate=baudrate,
-            timeout=10
+            timeout=timeout,
+            write_timeout=2
         )
 
+        # Opening the serial port may reset the ESP32. Give it time to boot.
         time.sleep(2)
         self.esp.reset_input_buffer()
-
-        print("Connected to ESP32")
+        print(f"Connected to ESP32 on {port}")
 
     def send_command(self, command):
-        self.esp.write(f"{command}\n".encode())
+        command = command.strip().upper()
+        self.esp.write(f"{command}\n".encode("ascii"))
         self.esp.flush()
-        print(f"Sent: {command}")
+        print(f"Pi -> ESP32: {command}")
 
-    def wait_for_response(self, expected):
-        while True:
-            response = self.esp.readline().decode().strip()
+    def wait_for_response(self, expected, timeout=8):
+        deadline = time.monotonic() + timeout
 
-            if response:
-                print(f"ESP32: {response}")
+        while time.monotonic() < deadline:
+            line = self.esp.readline().decode("utf-8", errors="replace").strip()
 
-            if response == expected:
+            if not line:
+                continue
+
+            print(f"ESP32 -> Pi: {line}")
+
+            if line == expected:
                 return True
 
-    def stop_conveyor(self):
-        self.send_command("STOP")
-        return self.wait_for_response("STOPPED")
+            if line == "SORTING BUSY":
+                raise RuntimeError("ESP32 reported SORTING BUSY.")
 
-    def sort_screw(self, result):
+        raise TimeoutError(f"Timed out waiting for ESP32 response: {expected}")
+
+    def start_conveyor(self):
+        # This is the only START command sent during the program.
+        self.send_command("START")
+        self.wait_for_response("MOTOR STARTED", timeout=8)
+        print("Conveyor start command acknowledged.")
+
+    def sort_and_wait(self, result):
+        result = result.strip().upper()
+
+        if result not in ("GOOD", "BAD"):
+            raise ValueError("Sorting result must be GOOD or BAD.")
+
         self.send_command(result)
-        return self.wait_for_response("READY")
+        self.wait_for_response("READY", timeout=10)
+        print("ESP32 sorting cycle complete.")
 
     def close(self):
-        self.esp.close()
+        if self.esp and self.esp.is_open:
+            self.esp.close()
+            print("ESP32 serial connection closed.")
