@@ -1,3 +1,6 @@
+
+import time
+
 from detection import ScrewDetector
 from camera import capture_four_images
 from processing import process_image
@@ -8,64 +11,86 @@ from communication import MachineCommunication
 def main():
     detector = None
     machine = None
+    screw_number = 0
 
     try:
-        # Open the camera once and keep using the same live stream.
-        detector = ScrewDetector(camera_index=0)
+        print("Starting screw inspection system...")
 
-        # Connect to the ESP32 and start the conveyor exactly once.
-        machine = MachineCommunication(port="/dev/ttyACM0", baudrate=115200)
+        detector = ScrewDetector()
+
+        machine = MachineCommunication(
+            port="/dev/ttyACM0",
+            baudrate=115200
+        )
+
+        # Start conveyor once. It runs continuously.
+        print("Starting conveyor...")
         machine.start_conveyor()
 
-        screw_number = 0
-        print("\nSystem running. Press Q in the camera window to exit.")
-
         while True:
-            # Conveyor remains running while the camera watches the belt.
-            if not detector.wait_for_screw():
+            # 1. Detect screw
+            detected = detector.wait_for_screw()
+
+            if not detected:
                 break
 
             screw_number += 1
-            print(f"\n===== SCREW {screw_number} DETECTED =====")
+            print(f"\nInspecting screw #{screw_number}")
 
-            # Capture from the SAME camera stream used for detection.
+            # 2. Capture four images
             image_paths = capture_four_images(
                 detector,
                 screw_number=screw_number
             )
 
+            # 3. Process each image
             processed_images = [
-                process_image(image_path)
-                for image_path in image_paths
+                process_image(path) for path in image_paths
             ]
 
-            print("\nRunning anomaly inspection...")
+            # 4. Run anomaly detection
             result = inspect_images(processed_images)
 
-            command = "BAD" if result["is_anomalous"] else "GOOD"
-            print(f"\nFINAL CLASSIFICATION: {command}")
+            # 5. Determine sorting category
+            if result["is_anomalous"]:
+                command = "BAD"
+                print("DEFECTIVE SCREW")
+            else:
+                command = "GOOD"
+                print("GOOD SCREW")
 
-            # Send one sorting command and wait until the ESP32 says READY.
+            # 6. Sort screw and wait for ESP32 READY
             machine.sort_and_wait(command)
 
-            # Do not trigger again on the same screw. Wait for the ROI to
-            # become empty before looking for the next screw.
-            print("Sorter ready. Waiting for inspection area to clear...")
+            # 7. Wait until screw leaves inspection area
             detector.wait_until_clear()
+
+            print(f"Screw #{screw_number} complete.")
+            print("Waiting for next screw...\n")
 
     except KeyboardInterrupt:
         print("\nProgram stopped by user.")
 
+    except Exception as error:
+        print(f"\nERROR: {error}")
+
     finally:
-        # Intentionally do NOT send STOP: the conveyor is designed to run
-        # continuously. The user stops the machine using its physical power
-        # control.
+        print("Shutting down system...")
+
+        # Stop conveyor even if another cleanup step fails.
+        if machine is not None:
+            try:
+                machine.send_command("STOP")
+                time.sleep(0.2)
+            except Exception as error:
+                print(f"Could not stop motor: {error}")
+            finally:
+                machine.close()
+
         if detector is not None:
             detector.close()
-        if machine is not None:
-            machine.close()
 
-        print("Pi program closed.")
+        print("System shut down.")
 
 
 if __name__ == "__main__":
