@@ -1,13 +1,13 @@
+
 import cv2
 from pathlib import Path
 from datetime import datetime
 import time
 
 
-def capture_four_images(cap, screw_number):
+def capture_four_images(detector, screw_number):
     """
-    Capture four images from the already-open camera stream.
-    Reusing the detection camera avoids closing/reopening the camera.
+    Capture four images using the existing Picamera2 instance.
     """
     output_dir = Path("captures") / (
         f"screw_{screw_number:04d}_{datetime.now():%Y%m%d_%H%M%S}"
@@ -18,12 +18,12 @@ def capture_four_images(cap, screw_number):
 
     # Discard a couple of frames so the first saved frame is fresh.
     for _ in range(2):
-        cap.read()
+        detector.capture_frame()
 
     for i in range(4):
-        ret, frame = cap.read()
+        frame = detector.capture_frame()
 
-        if not ret:
+        if frame is None:
             raise RuntimeError(f"Failed to capture image {i + 1}/4.")
 
         image_path = output_dir / f"image_{i + 1}.jpg"

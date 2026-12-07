@@ -30,7 +30,7 @@ def main():
 
             # Capture from the SAME camera stream used for detection.
             image_paths = capture_four_images(
-                detector.cap,
+                detector,
                 screw_number=screw_number
             )
 

@@ -1,12 +1,11 @@
+
 import cv2
 import numpy as np
+from picamera2 import Picamera2
 
-
-# Camera resolution used when the inspection ROI was measured.
 REFERENCE_WIDTH = 2048
 REFERENCE_HEIGHT = 1538
 
-# Inspection region (reference coordinates).
 X1_REF = 800
 Y1_REF = 230
 X2_REF = 1000
@@ -21,17 +20,17 @@ CLEAR_CONSECUTIVE_FRAMES = 8
 
 class ScrewDetector:
     def __init__(self, camera_index=0):
-        self.cap = cv2.VideoCapture(camera_index)
+        self.picam2 = Picamera2(camera_index)
 
-        if not self.cap.isOpened():
-            raise RuntimeError("Could not open camera.")
+        config = self.picam2.create_preview_configuration(
+            main={"size": (1640, 1232), "format": "BGR888"}
+        )
+        self.picam2.configure(config)
+        self.picam2.start()
 
-        # Allow the camera to initialize.
-        for _ in range(10):
-            self.cap.read()
+        self.width = 1640
+        self.height = 1232
 
-        self.width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        self.height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         print(f"Camera resolution: {self.width} x {self.height}")
 
         sx = self.width / REFERENCE_WIDTH
@@ -42,11 +41,6 @@ class ScrewDetector:
         self.x2 = int(X2_REF * sx)
         self.y2 = int(Y2_REF * sy)
 
-        if not (0 <= self.x1 < self.x2 <= self.width and
-                0 <= self.y1 < self.y2 <= self.height):
-            self.close()
-            raise RuntimeError("Inspection ROI is outside the camera frame.")
-
         print(
             f"Inspection region: ({self.x1}, {self.y1}) "
             f"to ({self.x2}, {self.y2})"
@@ -54,15 +48,19 @@ class ScrewDetector:
 
         self.background = self._build_background()
 
-    def _read_gray_roi(self):
-        ret, frame = self.cap.read()
+    def capture_frame(self):
+        return self.picam2.capture_array("main")
 
-        if not ret:
+    def _read_gray_roi(self):
+        frame = self.capture_frame()
+
+        if frame is None:
             raise RuntimeError("Could not read a frame from the camera.")
 
         roi = frame[self.y1:self.y2, self.x1:self.x2]
         gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
         gray = cv2.GaussianBlur(gray, (5, 5), 0)
+
         return frame, gray
 
     def _change_ratio(self, gray):
@@ -77,13 +75,12 @@ class ScrewDetector:
 
         kernel = np.ones((3, 3), np.uint8)
         threshold = cv2.morphologyEx(
-            threshold,
-            cv2.MORPH_OPEN,
-            kernel
+            threshold, cv2.MORPH_OPEN, kernel
         )
 
         changed = cv2.countNonZero(threshold)
         total = threshold.shape[0] * threshold.shape[1]
+
         return changed / total, threshold
 
     def _build_background(self):
@@ -96,8 +93,7 @@ class ScrewDetector:
             cv2.waitKey(1)
 
         background = np.median(
-            np.asarray(samples),
-            axis=0
+            np.asarray(samples), axis=0
         ).astype(np.uint8)
 
         print("Background reference ready.")
@@ -126,6 +122,7 @@ class ScrewDetector:
                 color,
                 3
             )
+
             cv2.putText(
                 display,
                 f"Change: {ratio * 100:.1f}%",
@@ -148,7 +145,6 @@ class ScrewDetector:
                 return False
 
     def wait_until_clear(self):
-        """Wait until the detected screw has physically left the ROI."""
         clear_count = 0
         print("Waiting for the inspection region to become empty...")
 
@@ -162,6 +158,7 @@ class ScrewDetector:
                 clear_count = 0
 
             display = frame.copy()
+
             cv2.rectangle(
                 display,
                 (self.x1, self.y1),
@@ -169,6 +166,7 @@ class ScrewDetector:
                 (255, 165, 0),
                 3
             )
+
             cv2.putText(
                 display,
                 f"Clearing: {clear_count}/{CLEAR_CONSECUTIVE_FRAMES}",
@@ -188,6 +186,7 @@ class ScrewDetector:
         print("Inspection region clear. Ready for next screw.")
 
     def close(self):
-        if getattr(self, "cap", None) is not None:
-            self.cap.release()
+        if getattr(self, "picam2", None) is not None:
+            self.picam2.stop()
+
         cv2.destroyAllWindows()
